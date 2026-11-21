@@ -1,0 +1,11 @@
+{
+  "name": "servicio-catalogo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servicio de Catálogo de Big Boy Burgers (API REST + MySQL)",
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "dev": "node --watch --env-file=.env src/index.js"
+  }
+}

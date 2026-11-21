@@ -1,0 +1,239 @@
+"use client";
+
+import { useState } from "react";
+
+type Service = { id: number; name: string; module: string; method?: string; endpoint?: string };
+type Result = { ok: boolean; status: number; data?: unknown; error?: string; endpoint?: string; method?: string };
+
+const GROUPS = [
+  { module: "Acceso, perfil y seguridad", names: ["AutenticarUsuario", "CerrarSesion", "RegistrarCliente", "ConsultarPerfilUsuario", "ActualizarPerfilUsuario"] },
+  { module: "Catalogo y personalizacion", names: ["ListarProductosMenu", "ObtenerProductoDetalle", "CalcularPrecioOpciones", "ListarCategorias", "ConsultarDisponibilidadSede"] },
+  { module: "Carrito", names: ["AgregarAlCarrito", "VerCarrito", "ActualizarCantidadLinea", "EliminarLineaCarrito", "VaciarCarrito"] },
+  { module: "Checkout y cobertura", names: ["ValidarCoberturaDelivery", "ListarLocalesFisicos", "ValidarCuponDescuento", "CrearPreferenciaPagoPasarela", "ConfirmarPedidoWhatsApp"] },
+  { module: "Pagos e integraciones", names: ["WebhookConfirmacionPago", "ConsultarEstadoTransaccionPasarela"] },
+  { module: "Seguimiento y cocina", names: ["ConsultarEstadoPedido", "ListarPedidosActivosCocina", "ActualizarEstadoPedidoCocina", "CancelarPedidoActivo"] },
+  { module: "Reservas", names: ["CrearReservaMesa", "ConsultarReservasCliente"] },
+  { module: "Administracion y reportes", names: ["ListarHistorialPedidosAdmin", "ObtenerReporteVentasMetricas"] },
+] as const;
+
+const ENDPOINTS: Record<number, { method: string; endpoint: string }> = {
+  6: { method: "GET", endpoint: "/api/products" },
+  7: { method: "GET", endpoint: "/api/products/{id}" },
+  8: { method: "POST", endpoint: "/api/products/calculate-price" },
+  9: { method: "GET", endpoint: "/api/categories" },
+  10: { method: "GET", endpoint: "/api/products/{id}/availability" },
+  17: { method: "GET", endpoint: "/api/branches" },
+  23: { method: "GET", endpoint: "/api/orders/{orderId}/tracking" },
+  24: { method: "GET", endpoint: "/api/kitchen/orders/active" },
+  25: { method: "PUT", endpoint: "/api/kitchen/orders/{orderId}/status" },
+  26: { method: "PUT", endpoint: "/api/orders/{orderId}/cancel" },
+  29: { method: "GET", endpoint: "/api/admin/orders/history" },
+  30: { method: "GET", endpoint: "/api/admin/reports/sales" },
+};
+
+const SERVICES: Service[] = GROUPS.flatMap((group, i) => {
+  const offset = GROUPS.slice(0, i).reduce((n, g) => n + g.names.length, 0);
+  return group.names.map((name, j) => ({ id: offset + j + 1, name, module: group.module, ...ENDPOINTS[offset + j + 1] }));
+});
+const serviceCode = (id: number) => `SRV-${String(id).padStart(2, "0")}`;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const inputClass = "w-full rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm text-stone-900 outline-none focus:border-amber-500";
+
+export function SoaDashboard() {
+  const [selectedId, setSelectedId] = useState(6);
+  const [filter, setFilter] = useState("");
+  const [moduleFilter, setModuleFilter] = useState("all");
+  const [productId, setProductId] = useState("");
+  const [orderId, setOrderId] = useState("00000000-0000-0000-0000-000000000002");
+  const [branchId, setBranchId] = useState("San Isidro");
+  const [optionIds, setOptionIds] = useState("");
+  const [newStatus, setNewStatus] = useState("ready");
+  const [reason, setReason] = useState("Cancelacion por prueba de servicio");
+  const [confirmMutation, setConfirmMutation] = useState(false);
+  const [page, setPage] = useState("1");
+  const [pageSize, setPageSize] = useState("20");
+  const [status, setStatus] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState<Record<number, Result>>({});
+
+  const selected = SERVICES.find(s => s.id === selectedId)!;
+  const list = SERVICES.filter(s =>
+    (s.name.toLowerCase().includes(filter.toLowerCase()) || serviceCode(s.id).toLowerCase().includes(filter.toLowerCase())) &&
+    (moduleFilter === "all" || s.module === moduleFilter)
+  );
+  const success = Object.values(results).filter(r => r.ok).length;
+  const failure = Object.values(results).filter(r => !r.ok).length;
+  const result = results[selectedId];
+
+  function putError(id: number, message: string) {
+    setResults(prev => ({ ...prev, [id]: { ok: false, status: 0, error: message } }));
+  }
+
+  async function execute() {
+    const id = selected.id;
+    if (!selected.method || loading) return;
+    if ([7, 8, 10].includes(id) && !UUID.test(productId.trim())) return putError(id, "ProductId debe ser UUID valido.");
+    if ([23, 25, 26].includes(id) && !UUID.test(orderId.trim())) return putError(id, "OrderId debe ser UUID valido.");
+    if ([25, 26].includes(id) && !confirmMutation) return putError(id, "Debes confirmar la modificacion de un pedido de prueba.");
+    setLoading(true);
+    try {
+      const response = await fetch("/api/soa-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          service: id, productId: productId.trim(), orderId: orderId.trim(), branchId: branchId.trim(),
+          selectedOptionIds: optionIds.split(",").map(s => s.trim()).filter(Boolean),
+          newStatus, reason, confirmMutation,
+          page: Number(page), pageSize: Number(pageSize), status: status.trim(),
+          from: from.trim(), to: to.trim(),
+        }),
+      });
+      const body: Result = await response.json();
+      setResults(prev => ({ ...prev, [id]: { ...body, ok: response.ok && body.ok === true, status: body.status ?? response.status } }));
+    } catch (error) {
+      putError(id, error instanceof Error ? error.message : "Error de conexion.");
+    } finally {
+      setLoading(false);
+      setConfirmMutation(false);
+    }
+  }
+
+  return (
+    <section className="space-y-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          { label: "Servicios", value: 30, color: "text-stone-900" },
+          { label: "HTTP correctos", value: success, color: "text-green-700" },
+          { label: "Fallidos", value: failure, color: "text-red-700" },
+          { label: "Sin ejecutar", value: 30 - Object.keys(results).length, color: "text-amber-700" },
+        ].map(x => (
+          <div key={x.label} className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+            <p className="text-sm text-stone-500">{x.label}</p>
+            <p className={`mt-2 text-4xl font-black ${x.color}`}>{x.value}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <aside className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+          <div className="bg-[#1C1917] p-5">
+            <h2 className="text-xl font-bold text-white">Inventario de servicios</h2>
+            <p className="mt-1 text-xs text-white/60">Selecciona uno de los 30 servicios.</p>
+          </div>
+          <div className="space-y-3 p-4">
+            <input aria-label="Buscar servicio" className={inputClass} placeholder="Buscar servicio..." value={filter} onChange={e => setFilter(e.target.value)} />
+            <select aria-label="Filtrar modulo" className={inputClass} value={moduleFilter} onChange={e => setModuleFilter(e.target.value)}>
+              <option value="all">Todos los modulos</option>
+              {GROUPS.map(g => <option key={g.module} value={g.module}>{g.module}</option>)}
+            </select>
+          </div>
+          <div className="max-h-[650px] space-y-2 overflow-y-auto px-4 pb-4">
+            {list.map(s => {
+              const test = results[s.id];
+              return (
+                <button type="button" key={s.id} onClick={() => { setSelectedId(s.id); setConfirmMutation(false); }}
+                  className={`w-full rounded-xl border p-3 text-left ${s.id === selectedId ? "border-amber-500 bg-amber-50" : "border-stone-200 hover:bg-stone-50"}`}>
+                  <div className="flex justify-between gap-2 text-xs"><span className="font-bold text-amber-700">{serviceCode(s.id)}</span>
+                    <span className={test?.ok ? "text-green-700" : test ? "text-red-700" : "text-stone-400"}>
+                      {test?.ok ? "HTTP correcto" : test ? "Fallo" : "Pendiente"}
+                    </span>
+                  </div>
+                  <p className="mt-1 break-words text-sm font-semibold text-stone-900">{s.name}</p>
+                  <p className="mt-1 text-xs text-stone-500">{s.module}</p>
+                </button>
+              );
+            })}
+            {list.length === 0 && <p className="py-4 text-sm text-stone-500">No se encontraron servicios.</p>}
+          </div>
+        </aside>
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="rounded-full bg-[#FFC400] px-4 py-2 text-xs font-bold text-black">{serviceCode(selected.id)}</span>
+              <span className="text-xs text-stone-500">{selected.module}</span>
+            </div>
+            <h2 className="mt-5 text-2xl font-black text-stone-900">{selected.name}</h2>
+            {selected.endpoint ? (
+              <div className="mt-4 overflow-auto rounded-xl bg-[#1C1917] p-4"><code className="break-all text-sm text-[#FFC400]">{selected.method} {selected.endpoint}</code></div>
+            ) : (
+              <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Sin Controller compatible en la estructura recibida.</p>
+            )}
+            {[7, 8, 10].includes(selectedId) && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">ProductId (IN)
+                <input className={inputClass} value={productId} onChange={e => setProductId(e.target.value)} placeholder="UUID del producto" />
+              </label>
+            )}
+            {[23, 25, 26].includes(selectedId) && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">OrderId (IN)
+                <input className={inputClass} value={orderId} onChange={e => setOrderId(e.target.value)} />
+              </label>
+            )}
+            {selectedId === 8 && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">SelectedOptionIds (IN)
+                <input className={inputClass} value={optionIds} onChange={e => setOptionIds(e.target.value)} placeholder="UUID de opciones separados por comas" />
+              </label>
+            )}
+            {selectedId === 10 && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">BranchId (IN): numero o nombre
+                <input className={inputClass} value={branchId} onChange={e => setBranchId(e.target.value)} />
+              </label>
+            )}
+            {selectedId === 25 && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">NewStatus (IN)
+                <select className={inputClass} value={newStatus} onChange={e => setNewStatus(e.target.value)}>
+                  <option value="preparing">preparing</option><option value="ready">ready</option><option value="delivered">delivered</option>
+                </select>
+              </label>
+            )}
+            {selectedId === 26 && (
+              <label className="mt-5 block space-y-2 text-sm font-semibold text-stone-700">Reason (IN)
+                <textarea className={inputClass} rows={3} value={reason} onChange={e => setReason(e.target.value)} />
+              </label>
+            )}
+            {selectedId === 29 && <div className="mt-5 grid grid-cols-2 gap-3">
+              <label className="space-y-2 text-sm font-semibold text-stone-700">Pagina<input type="number" min="1" className={inputClass} value={page} onChange={e => setPage(e.target.value)} /></label>
+              <label className="space-y-2 text-sm font-semibold text-stone-700">Tamano (1-100)<input type="number" min="1" max="100" className={inputClass} value={pageSize} onChange={e => setPageSize(e.target.value)} /></label>
+              <label className="col-span-2 space-y-2 text-sm font-semibold text-stone-700">Estado (opcional)
+                <select className={inputClass} value={status} onChange={e => setStatus(e.target.value)}>
+                  <option value="">Todos</option>{["pending_payment", "confirmed", "preparing", "ready", "delivered", "cancelled"].map(x => <option key={x} value={x}>{x}</option>)}
+                </select>
+              </label>
+            </div>}
+            {selectedId === 30 && <div className="mt-5 grid grid-cols-2 gap-3">
+              <label className="space-y-2 text-sm font-semibold text-stone-700">Desde (opcional)<input type="date" className={inputClass} value={from} onChange={e => setFrom(e.target.value)} /></label>
+              <label className="space-y-2 text-sm font-semibold text-stone-700">Hasta (opcional)<input type="date" className={inputClass} value={to} onChange={e => setTo(e.target.value)} /></label>
+            </div>}
+            {[25, 26].includes(selectedId) && (
+              <label className="mt-5 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                <input type="checkbox" className="mt-1" checked={confirmMutation} onChange={e => setConfirmMutation(e.target.checked)} />
+                Confirmo que este pedido es de prueba y autorizo modificarlo en MySQL.
+              </label>
+            )}
+            <button type="button" onClick={() => void execute()} disabled={!selected.method || loading}
+              className="mt-6 w-full rounded-xl bg-[#1C1917] px-5 py-4 font-bold text-[#FFC400] hover:bg-stone-800 disabled:cursor-not-allowed disabled:opacity-50">
+              {loading ? "Ejecutando..." : selected.method ? "Ejecutar prueba real" : "Servicio pendiente de implementar"}
+            </button>
+          </div>
+          <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+            <h3 className="text-lg font-bold text-stone-900">Resultado de la prueba</h3>
+            {!result ? <p className="mt-4 text-sm text-stone-500">Aun no se ha ejecutado este servicio desde el panel.</p> :
+              <div className="mt-4 space-y-4">
+                <div className={`rounded-xl p-4 text-sm font-semibold ${result.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>
+                  {result.ok ? "Respuesta HTTP exitosa" : "Solicitud no exitosa"}<p>HTTP: {result.status}</p>
+                </div>
+                {result.error && <p className="text-sm text-red-700">{result.error}</p>}
+                {result.data !== undefined && <div><p className="mb-2 text-sm font-semibold text-stone-700">Respuesta JSON (OUT)</p>
+                  <pre className="max-h-[450px] overflow-auto rounded-xl bg-[#1C1917] p-5 text-xs leading-relaxed text-green-300">{JSON.stringify(result.data, null, 2)}</pre>
+                </div>}
+              </div>}
+          </div>
+          <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            HTTP 200 comprueba la respuesta del endpoint; las reglas de negocio requieren casos positivos y negativos adicionales. Las modificaciones alteran pedidos de prueba.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}

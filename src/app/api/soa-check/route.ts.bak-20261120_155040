@@ -1,0 +1,150 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getStaffRole } from "@/lib/staff-auth";
+
+export const dynamic = "force-dynamic";
+
+type Input = {
+  service?: number;
+  orderId?: string;
+  productId?: string;
+  branchId?: string;
+  selectedOptionIds?: string[];
+  newStatus?: string;
+  reason?: string;
+  confirmMutation?: boolean;
+  page?: number;
+  pageSize?: number;
+  status?: string;
+  from?: string;
+  to?: string;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PLAIN_GET: Record<number, string> = {
+  6: "/api/products",
+  9: "/api/categories",
+  17: "/api/branches",
+  24: "/api/kitchen/orders/active",
+};
+
+function fail(error: string, status = 400) {
+  return NextResponse.json({ ok: false, status, error }, { status });
+}
+
+async function execute(input: Input) {
+  if (process.env.NODE_ENV !== "development") return fail("Solo desarrollo.", 404);
+  if ((await getStaffRole()) !== "admin") return fail("Acceso restringido al administrador.", 403);
+  const service = input.service;
+  if (!Number.isInteger(service) || !service || service < 1 || service > 30)
+    return fail("Identificador de servicio invalido.");
+  const base = process.env.SOA_API_URL;
+  if (!base) return fail("Falta SOA_API_URL.", 500);
+
+  let path = PLAIN_GET[service];
+  let method = "GET";
+  let body: unknown;
+  const productId = input.productId?.trim() ?? "";
+  const orderId = input.orderId?.trim() ?? "";
+  const requiredProduct = [7, 8, 10].includes(service);
+  const requiredOrder = [23, 25, 26].includes(service);
+  if (requiredProduct && !UUID.test(productId)) return fail("ProductId debe ser UUID.");
+  if (requiredOrder && !UUID.test(orderId)) return fail("OrderId debe ser UUID.");
+
+  if (service === 7) path = `/api/products/${productId}`;
+  if (service === 8) {
+    if (!Array.isArray(input.selectedOptionIds) || !input.selectedOptionIds.every(v => typeof v === "string" && UUID.test(v)))
+      return fail("SelectedOptionIds debe ser una lista de UUID.");
+    method = "POST";
+    path = "/api/products/calculate-price";
+    body = { productId, selectedOptionIds: input.selectedOptionIds };
+  }
+  if (service === 10) {
+    const branch = input.branchId?.trim();
+    if (!branch) return fail("BranchId obligatorio (numero o nombre de sede).");
+    path = `/api/products/${productId}/availability?branchId=${encodeURIComponent(branch)}`;
+  }
+  if (service === 23) path = `/api/orders/${orderId}/tracking`;
+
+  // Modificaciones de datos: solo pruebas explicitas. No se permite
+  // ejecutar sobre pedidos arbitrarios desde la consola SOA.
+  if (service === 25 || service === 26) {
+    if (input.confirmMutation !== true) return fail("Confirmacion requerida.");
+    // La proteccion real contra pedidos de produccion debe residir en WebApi.
+    // Hasta contar con ella, solo aceptamos el conjunto local de demostracion.
+    const testIds = new Set([
+      "00000000-0000-0000-0000-000000000002",
+      "00000000-0000-0000-0000-000000000003",
+      "00000000-0000-0000-0000-000000000007",
+    ]);
+    if (!testIds.has(orderId.toLowerCase())) return fail("Solo pedidos de demostracion conocidos.", 403);
+    method = "PUT";
+    if (service === 25) {
+      if (!["preparing", "ready", "delivered"].includes(input.newStatus ?? ""))
+        return fail("Estado no valido.");
+      path = `/api/kitchen/orders/${orderId}/status`;
+      body = { newStatus: input.newStatus };
+    } else {
+      if ((input.reason?.trim().length ?? 0) < 3 || (input.reason?.trim().length ?? 0) > 300)
+        return fail("Reason debe tener entre 3 y 300 caracteres.");
+      path = `/api/orders/${orderId}/cancel`;
+      body = { reason: input.reason?.trim() };
+    }
+  }
+
+  if (service === 29) {
+    const page = input.page ?? 1;
+    const pageSize = input.pageSize ?? 20;
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100)
+      return fail("Paginacion invalida.");
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (input.status?.trim()) params.set("status", input.status.trim());
+    path = `/api/admin/orders/history?${params}`;
+  }
+  if (service === 30) {
+    const params = new URLSearchParams();
+    if (input.from?.trim()) params.set("from", input.from.trim());
+    if (input.to?.trim()) params.set("to", input.to.trim());
+    path = `/api/admin/reports/sales${params.size ? `?${params}` : ""}`;
+  }
+
+  if (!path) return fail("Servicio aun sin Controller compatible.", 501);
+  try {
+    const url = new URL(path.replace(/^\/+/, ""), `${base.replace(/\/+$/, "")}/`);
+    const response = await fetch(url, {
+      method,
+      headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    const raw = await response.text();
+    let data: unknown;
+    try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
+    return NextResponse.json({ ok: response.ok, service: `SRV-${String(service).padStart(2, "0")}`, status: response.status, method, endpoint: path, data }, { status: response.status });
+  } catch (error) {
+    console.error("SOA connectivity error", error);
+    return fail("No se pudo conectar con WebApi (puerto 5100).", 502);
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const p = request.nextUrl.searchParams;
+  return execute({
+    service: Number(p.get("service")),
+    productId: p.get("productId") ?? undefined,
+    orderId: p.get("orderId") ?? undefined,
+    branchId: p.get("branchId") ?? undefined,
+    page: p.has("page") ? Number(p.get("page")) : undefined,
+    pageSize: p.has("pageSize") ? Number(p.get("pageSize")) : undefined,
+    status: p.get("status") ?? undefined,
+    from: p.get("from") ?? undefined,
+    to: p.get("to") ?? undefined,
+  });
+}
+
+export async function POST(request: NextRequest) {
+  let body: unknown;
+  try { body = await request.json(); } catch { return fail("JSON invalido."); }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return fail("JSON invalido.");
+  return execute(body as Input);
+}
