@@ -37,9 +37,19 @@ export async function signUpAction(
     },
   });
 
-  if (error) {
-    return { error: error.message };
-  }
+if (error) {
+  console.error("ERROR DE REGISTRO SUPABASE:", {
+    message: error.message,
+    status: error.status,
+    code: error.code,
+    name: error.name,
+  });
+
+  return {
+    error:
+      "No se pudo crear la cuenta. Verifica tus datos o inténtalo nuevamente.",
+  };
+}
 
   try {
     await resend.emails.send({

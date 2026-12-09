@@ -79,3 +79,11 @@ next-env.d.ts
 .idea/
 *.code-workspace
 .bak-
+# NEXT.JS Y DEPENDENCIAS
+node_modules/
+.next/
+out/
+dist/
+
+# VERCEL
+.vercel/

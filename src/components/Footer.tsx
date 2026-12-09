@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 
@@ -18,12 +19,15 @@ const ACCOUNT = [
 export function Footer() {
   return (
     <footer className="grain relative overflow-hidden border-t-[6px] border-char bg-yolk text-char">
-      <div className="mx-auto grid max-w-7xl gap-10 px-5 pt-14 sm:px-8 md:grid-cols-[1.4fr_1fr_1fr_1.2fr]">
+
+      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-12 sm:px-8 md:grid-cols-[1.4fr_1fr_1fr_1.2fr]">
+
         <div>
           <p className="max-w-xs text-base font-medium leading-7">
-            Hamburguesas a la parrilla, con buen pan y mucho queso. Arma tu combo y pídelo en
-            minutos.
+            Hamburguesas a la parrilla, con buen pan y mucho queso.
+            Arma tu combo y pídelo en minutos.
           </p>
+
           <a
             href={`https://wa.me/${WHATSAPP}`}
             target="_blank"
@@ -36,10 +40,14 @@ export function Footer() {
         </div>
 
         <FooterColumn title="Explorar" links={EXPLORE} />
+
         <FooterColumn title="Tu cuenta" links={ACCOUNT} />
 
         <div>
-          <p className="mb-3 font-poster text-lg uppercase tracking-tight">Contacto</p>
+          <p className="mb-3 font-poster text-lg uppercase tracking-tight">
+            Contacto
+          </p>
+
           <ul className="space-y-2 text-sm font-semibold">
             <li>
               <a
@@ -51,25 +59,26 @@ export function Footer() {
                 WhatsApp +{WHATSAPP}
               </a>
             </li>
+
             <li>Pedidos en línea y reservas</li>
           </ul>
         </div>
-      </div>
 
-      {/* Nombre gigante, recortado por abajo */}
-      <p
-        aria-hidden
-        className="mt-10 select-none whitespace-nowrap text-center font-poster text-[clamp(4.5rem,21vw,19rem)] uppercase leading-[0.78] tracking-[-0.04em]"
-      >
-        Big Boy
-      </p>
+      </div>
 
       <div className="relative z-10 border-t-[3px] border-char bg-char text-bone/70">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-1 px-5 py-4 text-xs sm:flex-row sm:px-8">
-          <p>© {new Date().getFullYear()} Big Boy Burgers. Todos los derechos reservados.</p>
+
+          <p>
+            © {new Date().getFullYear()} Big Boy Burgers.
+            Todos los derechos reservados.
+          </p>
+
           <p>Hecho con fuego, queso y buen pan.</p>
+
         </div>
       </div>
+
     </footer>
   );
 }
@@ -83,7 +92,10 @@ function FooterColumn({
 }) {
   return (
     <div>
-      <p className="mb-3 font-poster text-lg uppercase tracking-tight">{title}</p>
+      <p className="mb-3 font-poster text-lg uppercase tracking-tight">
+        {title}
+      </p>
+
       <ul className="space-y-2 text-sm font-semibold">
         {links.map((l) => (
           <li key={l.href}>
